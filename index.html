@@ -24,6 +24,7 @@
   .grow{flex:1;min-width:0}
   input{width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px}
   input:focus{outline:2px solid var(--accent);border-color:transparent}
+  select{width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px}
   label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
   button{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--accent);color:#06222f;font-weight:600;cursor:pointer}
   button.ghost{background:var(--card2);color:var(--text)}
@@ -92,17 +93,19 @@
     </div>
 
     <div class="card">
-      <div class="row">
+      <label for="foodInput">Food</label>
+      <input id="foodInput" type="text" placeholder="Type to search your foods" autocomplete="off">
+      <div class="suggest" id="suggest"></div>
+      <div class="row" style="margin-top:10px">
         <div class="grow">
-          <label for="foodInput">Food</label>
-          <input id="foodInput" type="text" placeholder="Type to search your foods" autocomplete="off">
+          <label for="gramsInput">Amount</label>
+          <input id="gramsInput" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 150">
         </div>
-        <div style="width:96px">
-          <label for="gramsInput">Grams</label>
-          <input id="gramsInput" type="number" inputmode="decimal" min="0" step="any" placeholder="g">
+        <div style="width:46%">
+          <label for="unitSel">Unit</label>
+          <select id="unitSel"><option value="g">g</option></select>
         </div>
       </div>
-      <div class="suggest" id="suggest"></div>
       <div class="preview" id="preview"></div>
       <div class="err" id="addErr"></div>
       <div style="margin-top:10px"><button id="addBtn" style="width:100%">Add to this day</button></div>
@@ -125,6 +128,11 @@
         <div><label for="fCarb">Carbs</label><input id="fCarb" type="number" inputmode="decimal" min="0" step="any"></div>
         <div><label for="fProt">Protein</label><input id="fProt" type="number" inputmode="decimal" min="0" step="any"></div>
         <div><label for="fFat">Fat</label><input id="fFat" type="number" inputmode="decimal" min="0" step="any"></div>
+      </div>
+      <p class="note" style="margin:10px 0 6px">Serving (optional), for example "piece" = 50 g</p>
+      <div class="grid2">
+        <div><label for="fServName">Serving name</label><input id="fServName" type="text" placeholder="piece, cup, slice"></div>
+        <div><label for="fServG">Weight (g)</label><input id="fServG" type="number" inputmode="decimal" min="0" step="any"></div>
       </div>
       <div class="err" id="foodErr"></div>
       <div class="row" style="margin-top:10px">
@@ -190,7 +198,8 @@
   function fresh() {
     return {
       profile: { target: 2000 },
-      foods: [{ id: uid(), name: 'White rice, cooked', kcal: 130, carb: 28, prot: 2.7, fat: 0 }],
+      foods: [],
+      offered: [],
       log: {}
     };
   }
@@ -298,7 +307,7 @@
       box.append(el('div', { class: 'item' },
         el('div', { class: 'grow' },
           el('div', { class: 'name' }, e.name),
-          el('div', { class: 'sub' }, `${r1(e.grams)} g · C ${r1(e.carb)} · P ${r1(e.prot)} · F ${r1(e.fat)}`)),
+          el('div', { class: 'sub' }, `${e.unit ? r1(e.qty) + ' × ' + e.unit + ' (' + r1(e.grams) + ' g)' : r1(e.grams) + ' g'} · C ${r1(e.carb)} · P ${r1(e.prot)} · F ${r1(e.fat)}`)),
         el('div', { class: 'kcal' }, r0(e.kcal) + ' kcal'),
         el('button', { class: 'danger', 'aria-label': 'Delete entry', onclick: () => {
           db.log[currentDay] = (db.log[currentDay] || []).filter(x => x.id !== e.id);
@@ -318,42 +327,63 @@
     const n = name.trim().toLowerCase();
     return db.foods.find(f => f.name.toLowerCase() === n) || null;
   }
+  function updateUnit() {
+    const sel = $('unitSel'), f = selectedFood;
+    sel.replaceChildren(el('option', { value: 'g' }, 'g'));
+    if (f && f.serv) {
+      sel.append(el('option', { value: 'serv' }, f.serv.label + ' (' + r1(f.serv.grams) + ' g)'));
+      sel.value = 'serv';
+    }
+  }
+  function amountGrams() {
+    const q = num($('gramsInput').value);
+    if (!(q > 0)) return NaN;
+    return selectedFood && selectedFood.serv && $('unitSel').value === 'serv' ? q * selectedFood.serv.grams : q;
+  }
   function renderSuggest() {
     const q = $('foodInput').value.trim().toLowerCase();
     const box = $('suggest'); box.replaceChildren();
     if (selectedFood && selectedFood.name.toLowerCase() === q) return;
     const matches = db.foods.filter(f => !q || f.name.toLowerCase().includes(q)).slice(0, 6);
     matches.forEach(f => box.append(el('button', { type: 'button', onclick: () => {
-      selectedFood = f; $('foodInput').value = f.name; box.replaceChildren(); $('gramsInput').focus(); updatePreview();
+      selectedFood = f; updateUnit(); $('foodInput').value = f.name; box.replaceChildren(); $('gramsInput').focus(); updatePreview();
     } }, f.name)));
   }
   function updatePreview() {
-    const f = selectedFood, g = num($('gramsInput').value);
+    const f = selectedFood, g = amountGrams();
     $('addErr').textContent = '';
     if (f && g > 0) {
       const m = g / 100;
-      $('preview').textContent = `${r0(f.kcal * m)} kcal · C ${r1(f.carb * m)} · P ${r1(f.prot * m)} · F ${r1(f.fat * m)}`;
+      const inServ = f.serv && $('unitSel').value === 'serv';
+      $('preview').textContent = (inServ ? `= ${r1(g)} g · ` : '') + `${r0(f.kcal * m)} kcal · C ${r1(f.carb * m)} · P ${r1(f.prot * m)} · F ${r1(f.fat * m)}`;
     } else $('preview').textContent = '';
   }
   $('foodInput').addEventListener('input', () => {
+    const prevId = selectedFood && selectedFood.id;
     selectedFood = findExact($('foodInput').value);
+    if ((selectedFood && selectedFood.id) !== prevId) updateUnit();
     renderSuggest(); updatePreview();
   });
   $('foodInput').addEventListener('focus', renderSuggest);
   $('gramsInput').addEventListener('input', updatePreview);
+  $('unitSel').addEventListener('change', updatePreview);
   $('gramsInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('addBtn').click(); });
 
   $('addBtn').onclick = () => {
-    const f = selectedFood || findExact($('foodInput').value), g = num($('gramsInput').value);
+    if (!selectedFood) { selectedFood = findExact($('foodInput').value); updateUnit(); }
+    const f = selectedFood, g = amountGrams();
     if (!f) { $('addErr').textContent = db.foods.length ? 'Pick a food from the list.' : 'Add a food in the Foods tab first.'; return; }
-    if (!(g > 0)) { $('addErr').textContent = 'Enter the grams.'; return; }
+    if (!(g > 0)) { $('addErr').textContent = 'Enter the amount.'; return; }
     const m = g / 100;
-    (db.log[currentDay] = db.log[currentDay] || []).push({
+    const inServ = f.serv && $('unitSel').value === 'serv';
+    const entry = {
       id: uid(), name: f.name, grams: g,
       kcal: f.kcal * m, carb: f.carb * m, prot: f.prot * m, fat: f.fat * m
-    });
+    };
+    if (inServ) { entry.qty = num($('gramsInput').value); entry.unit = f.serv.label; }
+    (db.log[currentDay] = db.log[currentDay] || []).push(entry);
     save();
-    $('foodInput').value = ''; $('gramsInput').value = ''; selectedFood = null;
+    $('foodInput').value = ''; $('gramsInput').value = ''; selectedFood = null; updateUnit();
     $('suggest').replaceChildren(); $('preview').textContent = ''; $('addErr').textContent = '';
     renderToday(); toast('Added');
   };
@@ -362,7 +392,7 @@
   let editingId = null;
   function resetFoodForm() {
     editingId = null;
-    ['fName', 'fKcal', 'fCarb', 'fProt', 'fFat'].forEach(i => $(i).value = '');
+    ['fName', 'fKcal', 'fCarb', 'fProt', 'fFat', 'fServName', 'fServG'].forEach(i => $(i).value = '');
     $('foodFormTitle').textContent = 'Add food';
     $('saveFood').textContent = 'Save food';
     $('cancelEdit').classList.add('hide');
@@ -378,11 +408,12 @@
     list.forEach(f => box.append(el('div', { class: 'item' },
       el('div', { class: 'grow' },
         el('div', { class: 'name' }, f.name),
-        el('div', { class: 'sub' }, `per 100 g · ${r1(f.kcal)} kcal · C ${r1(f.carb)} · P ${r1(f.prot)} · F ${r1(f.fat)}`)),
+        el('div', { class: 'sub' }, `per 100 g · ${r1(f.kcal)} kcal · C ${r1(f.carb)} · P ${r1(f.prot)} · F ${r1(f.fat)}` + (f.serv ? ` · 1 ${f.serv.label} = ${r1(f.serv.grams)} g` : ''))),
       el('button', { class: 'ghost', style: 'padding:8px 12px', onclick: () => {
         editingId = f.id;
         $('fName').value = f.name; $('fKcal').value = f.kcal; $('fCarb').value = f.carb;
         $('fProt').value = f.prot; $('fFat').value = f.fat;
+        $('fServName').value = f.serv ? f.serv.label : ''; $('fServG').value = f.serv ? f.serv.grams : '';
         $('foodFormTitle').textContent = 'Edit food';
         $('saveFood').textContent = 'Update food';
         $('cancelEdit').classList.remove('hide');
@@ -402,12 +433,21 @@
     const kcal = num($('fKcal').value), carb = num($('fCarb').value), prot = num($('fProt').value), fat = num($('fFat').value);
     if (!name) { $('foodErr').textContent = 'Give the food a name.'; return; }
     if ([kcal, carb, prot, fat].some(n => !(n >= 0))) { $('foodErr').textContent = 'Fill in all four values (use 0 if none).'; return; }
+    const sName = $('fServName').value.trim(), sG = num($('fServG').value);
+    const hasServ = sName || $('fServG').value.trim();
+    if (hasServ && (!sName || !(sG > 0))) { $('foodErr').textContent = 'For a serving, fill in both the name and the weight in grams.'; return; }
+    const serv = hasServ ? { label: sName, grams: sG } : null;
     const dupe = db.foods.find(f => f.name.toLowerCase() === name.toLowerCase() && f.id !== editingId);
     if (dupe) { $('foodErr').textContent = 'A food with this name already exists.'; return; }
     if (editingId) {
       const f = db.foods.find(x => x.id === editingId);
       Object.assign(f, { name, kcal, carb, prot, fat });
-    } else db.foods.push({ id: uid(), name, kcal, carb, prot, fat });
+      if (serv) f.serv = serv; else delete f.serv;
+    } else {
+      const nf = { id: uid(), name, kcal, carb, prot, fat };
+      if (serv) nf.serv = serv;
+      db.foods.push(nf);
+    }
     save(); resetFoodForm(); renderFoods(); toast('Saved');
   };
 
@@ -451,8 +491,36 @@
     } catch (err) { toast('That file is not a valid backup'); }
   });
 
+  // ---- Starter foods (foods.json next to this file) ----
+  // Adds foods that are not in your list yet. Never changes foods you already have,
+  // and a food you delete will not come back.
+  async function loadStarter() {
+    if (!location.protocol.startsWith('http')) return;
+    try {
+      const res = await fetch('foods.json', { cache: 'no-cache' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.foods)) return;
+      db.offered = db.offered || [];
+      let added = 0;
+      for (const f of data.foods) {
+        const key = String(f.name || '').trim().toLowerCase();
+        if (!key || db.offered.includes(key)) continue;
+        db.offered.push(key);
+        if (db.foods.some(x => x.name.toLowerCase() === key)) continue;
+        const nf = { id: uid(), name: f.name.trim(), kcal: +f.kcal, carb: +f.carb, prot: +f.prot, fat: +f.fat };
+        if ([nf.kcal, nf.carb, nf.prot, nf.fat].some(n => !(n >= 0))) continue;
+        if (f.serving && f.serving.label && f.serving.grams > 0) nf.serv = { label: String(f.serving.label), grams: +f.serving.grams };
+        db.foods.push(nf); added++;
+      }
+      save();
+      if (added) { renderFoods(); toast(added + ' food' + (added > 1 ? 's' : '') + ' added'); }
+    } catch (e) { /* offline or no file: fine */ }
+  }
+
   // ---- Init ----
   renderToday();
+  loadStarter();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
